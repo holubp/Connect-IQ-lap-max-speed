@@ -38,3 +38,100 @@ Other bugs and issues can be reported via GitHub Issues.
 - support for customizable settings (currently floating window for max speed averaging)
 0.5:
 - initial version
+
+## Development and verification
+
+Keep the existing application ID, supported devices, minimum API and saved
+settings compatible. Add a regression test when changing behaviour. Keep
+sampling independent of rendering. A lap resets the averaging window and
+both lap peaks, while the session maximum carries over. The display follows
+the watch's unit setting. Both FIT fields remain in km/h.
+
+Run these checks at the repository root.
+
+```sh
+git diff --check
+python3 -B -m unittest discover -s ci -v
+python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(p) for p in sys.argv[1:]]' manifest.xml resources*/*/*.xml
+node --test tests/*.test.cjs
+```
+
+The Python tests check versioning, app identity, package contents, debug maps
+and rejection of bad signing inputs. The Node.js tests adapt parts of the
+actual Monkey C source to JavaScript and supply synthetic activity and FIT
+inputs. Use the Garmin simulator for native execution and a watch to check
+real memory use, display fit and recorded FIT data.
+
+The [Connect IQ workflow](https://github.com/holubp/Connect-IQ-lap-max-speed/actions/workflows/connect-iq.yml)
+runs on pushes, pull requests and manual dispatch. Verification uses a
+disposable key to export all manifest targets. It checks the public key,
+manifest signature, hardware coverage, settings and crash maps. It runs the
+Monkey C window tests on `fenix6s`, `fenix6`, `fenix6xpro` and `fenix7xpro`,
+then tries the normal USB build. The smoke check detects early exits and
+reported errors. Review the screenshot manually to confirm the data field
+actually appeared and its values fit.
+
+Keep the SDK and profile archive checksums in `ci/sdk.sh` up to date when
+changing targets. Only the simulator job uses the pinned font data in
+`ci/fonts.sh`. Run `ci/export.sh` in a disposable checkout. A version tag
+updates both the manifest and the on-screen version in that checkout.
+
+## Testing on a fenix 7X Pro
+
+The USB build targets the fēnix 7X Pro (`fenix7xpro`, part `006-B4376-00`).
+
+1. Download the `fenix7xpro` Actions artifact or the USB files from the same
+   [GitHub prerelease](https://github.com/holubp/Connect-IQ-lap-max-speed/releases).
+   Run `sha256sum -c SHA256SUMS` alongside the `.prg` and `.prg.debug.xml`.
+2. Copy only the `.prg` to `GARMIN/APPS` over USB. Eject the watch and add
+   LapMaxSpeed as a Connect IQ data field to an activity screen.
+3. Check startup, pause, resume, lap changes and narrow and wide layouts.
+   Try metric and statute units. Check the recorded speed chart and session
+   maximum in Garmin Connect. Include older low-memory devices when changing
+   the layout or averaging buffer.
+4. For a crash, save the relevant entries from `GARMIN/APPS/LOGS/CIQ_LOG.YML`
+   and `CIQ_LOG.BAK` if present. Share them privately with the watch model,
+   firmware, tag or commit, installation method and filename. Remove personal
+   data. Keep the matching USB debug XML. For a store build use the hardware
+   variant's `debug.xml` from the exact uploaded `.iq`.
+
+## Signing and releases
+
+### One-time developer key upload
+
+First verify that a normal Actions run succeeds. In
+[repository environments](https://github.com/holubp/Connect-IQ-lap-max-speed/settings/environments),
+check that `garmin-release` requires approval by `holubp` and allows only
+tags matching `v*.*.*`. Set the key **only as an environment secret** there,
+before requesting the first signed candidate or release.
+
+Use the original unencrypted RSA developer key in DER format for the existing
+LapMaxSpeed listing. Keep a separate backup. From a trusted Bash shell with
+GitHub CLI authenticated, set `DEVELOPER_KEY` to its path outside the checkout
+and run the following. The pipeline sends the encoded value directly to GitHub.
+
+```bash
+openssl rsa -inform DER -in "$DEVELOPER_KEY" -check -noout &&
+  openssl base64 -A -in "$DEVELOPER_KEY" |
+  gh secret set CIQ_DEVELOPER_KEY_BASE64 --env garmin-release --repo holubp/Connect-IQ-lap-max-speed
+```
+
+Keep both the DER file and the base64 text out of Git, logs and chat. No
+Garmin account password is required.
+
+### Release procedure
+
+1. Check the current store version and choose a new `vMAJOR.MINOR.PATCH`
+   tag on a verified commit on `main`. Append `-rc.1`, `-rc.2`, etc. for a
+   GitHub prerelease with the USB build, matching symbols and checksums.
+   The Garmin version is numeric for both candidates and stable releases.
+2. Push the new tag. Review the exact tagged workflow, scripts, source and
+   simulator screenshot before approving `garmin-release`. Withhold approval
+   if the screenshot is missing, blank or shows an error. Only the signing
+   step receives the developer key. Missing or invalid keys fail signing.
+   Manual runs only verify the project.
+3. Download the signed `.iq` and its matching `.iq.sha256` from GitHub Releases.
+   In a directory with that pair run `sha256sum -c LapMaxSpeed-*.iq.sha256`.
+   After testing, upload the unchanged package manually to the existing
+   listing in the [Garmin developer dashboard](https://apps-developer.garmin.com/developer/dashboard).
+   The workflow never submits to Garmin or overwrites a GitHub release.

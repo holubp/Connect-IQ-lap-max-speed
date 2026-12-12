@@ -35,9 +35,7 @@ class LapMaxSpeedView extends WatchUi.DataField {
         }
         
         function clear() {
-            for (var i = 0; i < _size; i++) {
-                _array[i] = null;
-            }
+            // getAverage reads the buffer only after every slot is overwritten.
             _initialized_size = 0;
             _current_index = 0;
         }
@@ -111,7 +109,7 @@ class LapMaxSpeedView extends WatchUi.DataField {
         }
         _lap_speed_array = new AveragingBoundedArray(lap_speed_array_size);
 
-        if (Toybox.System.DeviceSettings.paceUnits == System.UNIT_STATUTE) {
+        if (System.getDeviceSettings().paceUnits == System.UNIT_STATUTE) {
             speedMultiplier = 2.23694;
         }
 
@@ -275,28 +273,28 @@ class LapMaxSpeedView extends WatchUi.DataField {
     }
 
     function setValueColors(c as Array<Graphics.ColorValue>) {
-        (View.findDrawableById("value")).setColor(c[0]);
-        (View.findDrawableById("value_cur_max")).setColor(c[1]);
-        (View.findDrawableById("value_cur_maxavg")).setColor(c[2]);
-        (View.findDrawableById("value_last_max")).setColor(c[3]);
-        (View.findDrawableById("value_last_maxavg")).setColor(c[4]);
-        (View.findDrawableById("value_avgwindow")).setColor(c[5]);
+        (View.findDrawableById("value") as Text).setColor(c[0]);
+        (View.findDrawableById("value_cur_max") as Text).setColor(c[1]);
+        (View.findDrawableById("value_cur_maxavg") as Text).setColor(c[2]);
+        (View.findDrawableById("value_last_max") as Text).setColor(c[3]);
+        (View.findDrawableById("value_last_maxavg") as Text).setColor(c[4]);
+        (View.findDrawableById("value_avgwindow") as Text).setColor(c[5]);
     }
 
-    function setValueTexts(t as Array<Text>) {
-        (View.findDrawableById("label")).setText(t[0]);
-        (View.findDrawableById("value")).setText(t[1]);
-        (View.findDrawableById("value_cur_max")).setText(t[2]);
-        (View.findDrawableById("value_cur_maxavg")).setText(t[3]);
-        (View.findDrawableById("value_last_max")).setText(t[4]);
-        (View.findDrawableById("value_last_maxavg")).setText(t[5]);
-        (View.findDrawableById("value_avgwindow")).setText(t[6]);
+    function setValueTexts(t as Array<String>) {
+        (View.findDrawableById("label") as Text).setText(t[0]);
+        (View.findDrawableById("value") as Text).setText(t[1]);
+        (View.findDrawableById("value_cur_max") as Text).setText(t[2]);
+        (View.findDrawableById("value_cur_maxavg") as Text).setText(t[3]);
+        (View.findDrawableById("value_last_max") as Text).setText(t[4]);
+        (View.findDrawableById("value_last_maxavg") as Text).setText(t[5]);
+        (View.findDrawableById("value_avgwindow") as Text).setText(t[6]);
     }
 
     // once a second when the data field is visible.
     function onUpdate(dc as Dc) as Void {
         // Set the background color
-        (View.findDrawableById("Background") as Text).setColor(getBackgroundColor());
+        (View.findDrawableById("Background") as Background).setColor(getBackgroundColor());
 
         if (getBackgroundColor() == Graphics.COLOR_BLACK) {
             setValueColors([Graphics.COLOR_WHITE, Graphics.COLOR_WHITE, Graphics.COLOR_WHITE, Graphics.COLOR_LT_GRAY, Graphics.COLOR_LT_GRAY, Graphics.COLOR_DK_GRAY]);

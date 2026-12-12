@@ -1,0 +1,120 @@
+name: Connect IQ
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && github.ref_name || '' }}
+
+jobs:
+  verify:
+    name: Tests and all-device export
+    if: github.event.deleted != true
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require release commits to be on main
+        if: env.RELEASE_TAG != ''
+        run: git merge-base --is-ancestor HEAD origin/main
+      - name: Test release checks and validate XML
+        run: |
+          python3 -B -m unittest discover -s ci -v
+          python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(p) for p in sys.argv[1:]]' manifest.xml resources*/*/*.xml
+      - name: Data field host regressions
+        run: node --test tests/*.test.cjs
+      - name: Prepare Garmin SDK and device definitions
+        run: bash ci/sdk.sh
+      - name: Load Garmin device fonts for simulator rendering
+        run: bash ci/fonts.sh
+      - name: Export every target and build simulator tests with a temporary key
+        run: bash ci/export.sh check "$RELEASE_TAG"
+      - name: Run Monkey C tests on 240, 260 and 280 pixel devices
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.0-37 libsecret-1-0 libgtk-3-0 \
+            libusb-1.0-0 libudev1 libsm6 libxxf86vm1 libxkbcommon0 libjpeg-turbo8 xvfb xauth scrot dbus-x11 fonts-dejavu-core
+          timeout --kill-after=10s 450s xvfb-run -a dbus-run-session -- bash ci/simulate.sh
+
+      - name: Save 7X Pro simulator screenshot
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: simulator
+          path: ${{ runner.temp }}/fenix7xpro.png
+          retention-days: 7
+          if-no-files-found: error
+      - name: Save USB build and matching symbols
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: fenix7xpro
+          path: sideload/
+          retention-days: 30
+          if-no-files-found: error
+
+  sign:
+    name: Sign store package
+    needs: verify
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && github.event.created && !github.event.deleted
+    environment: garmin-release
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: bash ci/sdk.sh
+      - name: Export and verify signed package
+        env:
+          CIQ_DEVELOPER_KEY_BASE64: ${{ secrets.CIQ_DEVELOPER_KEY_BASE64 }}
+        run: bash ci/export.sh release "$RELEASE_TAG"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: signed-iq
+          path: |
+            dist/LapMaxSpeed-*.iq
+            dist/LapMaxSpeed-*.iq.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub release
+    needs: [verify, sign]
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: signed-iq
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: contains(env.RELEASE_TAG, '-rc.')
+        with:
+          name: fenix7xpro
+          path: sideload
+      - name: Verify tag and attach package and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file="LapMaxSpeed-${RELEASE_TAG#v}.iq"
+          sha256sum -c "$file.sha256"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags%2F$RELEASE_TAG" --jq .sha)" = "$GITHUB_SHA"
+          args=(--generate-notes)
+          if [[ "$RELEASE_TAG" == *-rc.* ]]; then
+            (cd sideload && sha256sum -c SHA256SUMS)
+            name="LM${GITHUB_SHA:0:6}"
+            name=${name^^}
+            args=(--prerelease --notes "For fēnix 7X Pro (006-B4376-00), copy only $name.prg to GARMIN/APPS. Keep the matching .prg.debug.xml and SHA256SUMS. For crashes, save GARMIN/APPS/LOGS/CIQ_LOG.YML and CIQ_LOG.BAK and report this tag and installation method. The signed .iq is for manual upload to the existing LapMaxSpeed listing after testing. It contains separate debug maps and a numeric Garmin version without the RC suffix. See the [test instructions](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md#testing-on-a-fenix-7x-pro)."
+              "sideload/$name.prg" "sideload/$name.prg.debug.xml" sideload/SHA256SUMS)
+          fi
+          gh release create "$RELEASE_TAG" "$file" "$file.sha256" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "LapMaxSpeed ${RELEASE_TAG#v}" "${args[@]}"

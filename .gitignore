@@ -1,3 +1,11 @@
 bin
 build*
 connect-iq-export/*.iq
+dist/
+sideload/
+*.der
+*.pem
+*.key
+*.prg
+*.prg.debug.xml
+__pycache__/
