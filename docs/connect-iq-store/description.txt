@@ -1,0 +1,26 @@
+How fast did you go on this run, and how fast could you hold it? Lap Max Speed shows your top speed and your best rolling average side by side with the previous lap. It works well for ski runs, cycling laps and other activities where you want to compare efforts.
+
+Add LapMaxSpeed as a Connect IQ data field on an activity screen. Choose a wide field to see both laps.
+
+Reading the display
+
+• Left column — current lap. Right column — previous lap.
+• Top row — fastest individual speed reading in each lap.
+• Bottom row — highest average speed over a full moving window in each lap.
+• Bottom centre — the averaging period. The picture shows 8s. The default is 10 seconds.
+
+In the picture, the current lap peaked at 46.3 and its best 8-second average was 45.2. The previous lap peaked at 50.1 and averaged 48.7 over its fastest 8 seconds. The watch uses your preferred speed units, km/h or mph.
+
+A dash means a value is still unavailable. Narrow fields may hide the previous lap or the period. Start a new lap to move both peaks to the right and begin a fresh window.
+
+Changing the average
+
+In the Connect IQ Store app, open Device, then My Data Fields. Choose LapMaxSpeed, open Settings and set the averaging period from 1 to 120 seconds. Save and sync your watch.
+
+An 8-second window needs eight valid speed readings, normally one per second. Pauses and missing readings can make it take longer to fill. A speed of zero counts. Stopping and restarting the timer keeps the current lap.
+
+Your activity file
+
+The field records the rolling average and the best rolling average of the activity in the FIT file. Both use km/h, even when the display uses mph.
+
+On some older fēnix 6X firmware, Backcountry Ski switches modes without starting a new lap. The field can only change laps when the watch reports one. Memory is limited on fēnix 3 and 3 HR.

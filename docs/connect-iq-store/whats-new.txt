@@ -1,0 +1,7 @@
+1.5.0
+
+• More accurate rolling averages on long activities, with less work per speed reading.
+• Clearer layouts on narrow screens and when you pause, resume or change laps.
+• The field skips missing readings, negative speeds and spikes above 540 km/h. Gaps no longer trigger repeated FIT updates.
+• More reliable handling of auto-pause, timer restarts and activity resets. Invalid averaging settings fall back to 10 seconds.
+• Keeps existing device support, including D2 Mach 1 and the fēnix 7 Pro family.

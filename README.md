@@ -1,20 +1,34 @@
-# Connect-IQ Lap Maximum Speed
-Simple Garmin Connect IQ app to enable per-lap maximum speed for Garmin Fenix watches. 
+# Lap Max Speed
 
-Data field has been primarily motivated by downhill sports, namely downhill/resort skiing. Standard Fenix Ski mode does this partially automatically, but the automated detection of downhill skiing and stopping for uphill chair lifts is not always perfect and in smaller resorts with lower elevation differences one often needs to use other ski modes (such as backcountry or XC skiing) to get meaningful recordings. Then the per-lap maximum speed is not available among standard data fields. 
+Compare your fastest speed and your best sustained speed with the previous
+lap. Add [Lap Max Speed](https://apps.garmin.com/apps/c92c736f-f2c6-4b93-9770-0a4b67434bdc)
+as a Connect IQ data field on an activity screen. For skiing, start a new
+lap for each descent if your activity does not do so automatically.
 
-When writing a custom data field, I took the opportunity to implement also averaging maximum speed over user-definable window, so that one can get more stable readouts of maximum speed. This maximum speed floating average is shown next to the instantaneous maximum speed.
+![Lap Max Speed with an eight-second window. The current lap on the left peaked at 46.3 and averaged 45.2 over its fastest window. The previous lap on the right peaked at 50.1 and averaged 48.7 over its fastest window.](docs/connect-iq-store/LapMaxSpeed-hero-1440x720.png)
 
-## Description
-Current implementation is very minimalistic data field generating 5 numbers:
-- maximum speed (typically checked once per second) in the current lap (top left)
-- maximum speed over floating window (10s by default) in the current lap (bottom left)
-- maximum speed (typically checked once per second) in the previous lap (top right)
-- maximum speed over floating window (10s by default) in the previous lap (bottom right)
-- length of the floating window (bottom middle, configurable via data field settings)
+## Reading the field
 
-Narrow fields hide the previous lap or the averaging period when there is
-insufficient room. The start message shortens to “ready” on small fields.
+| On the watch | Current lap, left | Previous lap, right |
+| --- | ---: | ---: |
+| Top row · highest speed reading | 46.3 | 50.1 |
+| Bottom row · best rolling average | 45.2 | 48.7 |
+
+The **8s** between the lower numbers is the averaging period in this example.
+The bottom row keeps the best full window seen in the lap, even after you
+slow down. A dash means a value is still unavailable. Narrow fields can hide
+the previous lap or the period. Choose a wide field to see all five values.
+
+## Setting the averaging period
+
+The default is **10 seconds**. To match the example, enter **8** under
+**Maxspeed averaging period in seconds**, save and sync the watch.
+
+- In [Garmin Connect](https://support.garmin.com/en-US/?faq=SPo0TFvhQO04O36Y5TYRh5),
+  go to **More → Garmin Devices → your watch → Activities & Applications →
+  Data Fields → LapMaxSpeed → Settings**.
+- In the [Connect IQ Store app](https://support.garmin.com/en-US/?faq=TMj0wxIdjh382mBFh5rG46),
+  go to **Device → My Data Fields → LapMaxSpeed → Settings**.
 
 ### How the averaging window works
 
@@ -28,29 +42,41 @@ A lap clears the window and both current peaks. The session maximum survives
 until the activity ends. Simply stopping and restarting the timer retains
 the lap. A missing or invalid saved period falls back to 10 samples.
 
-This data field makes for the lack of per-lap maximum speed available among available speed data fields on the Garmin Fenix series. 10s floating averaging window has been added to make for more stable measurements. Since version 1.3, these are stored into the FIT recordings, too.
+The watch displays km/h or mph according to its settings. The activity FIT
+file contains a rolling speed chart and the session’s highest rolling average.
+Both are recorded in km/h.
 
-Known issues: 
-- On some older Fenix 6X firmwares, Backcountry skiing app (by Garmin) unfortunately uses Lap key for switching ascent/descent modes and does not generate new lap. Current firmware 20.30 seems to work fine.
-- New dynamic layout may run out of memory on Fenix 3/HR devices, which are limited to 16kB. Needs further investigation if we have to disable compatiblity with these.
+### Known limitations
 
-Other bugs and issues can be reported via GitHub Issues.
+- On some older fēnix 6X firmware, Backcountry Ski uses the Lap button to
+  switch modes without sending a lap event. The field needs that event to
+  move the current peaks to the previous lap.
+- The fēnix 3 and 3 HR have a 16 KiB data-field memory limit. Peak memory
+  on these watches still needs physical testing.
 
-## What’s New
-1.4:
-- support for using km/h or mph based on device settings
-1.3:
-- recording of maximum speed floating average into the FIT file (needs FITContributor permission)
-1.2:
-- improved dynamic layout of the data field
-1.1:
-- fixed correct retrieval of properties on older devices.
-1.0:
-- transition to full DataField instead of SimpleDataField, allowing better layout of numbers.
-0.7:
-- support for customizable settings (currently floating window for max speed averaging)
-0.5:
-- initial version
+[Report an issue](https://github.com/holubp/Connect-IQ-lap-max-speed/issues).
+
+## What’s new
+
+### 1.5.0
+
+- Improved rolling-average precision on long activities and reduced repeated
+  calculation, display formatting and FIT field updates.
+- Improved handling of bad readings, saved settings, timer restarts and
+  narrow layouts.
+- Explicitly included the devices Garmin added to the 1.4.2 store listing.
+
+[Store description, release notes, hero and upload instructions](docs/connect-iq-store/README.md)
+
+### Earlier versions
+
+- **1.4** followed device preferences for km/h or mph.
+- **1.3** added activity file recording using FitContributor.
+- **1.2** improved the dynamic layout.
+- **1.1** fixed reading settings on older devices.
+- **1.0** introduced a custom data-field layout.
+- **0.7** added an adjustable averaging period.
+- **0.5** was the first release.
 
 ## Development and verification
 
@@ -157,5 +183,5 @@ Garmin account password is required.
 3. Download the signed `.iq` and its matching `.iq.sha256` from GitHub Releases.
    In a directory with that pair run `sha256sum -c LapMaxSpeed-*.iq.sha256`.
    After testing, upload the unchanged package manually to the existing
-   listing in the [Garmin developer dashboard](https://apps-developer.garmin.com/developer/dashboard).
+   listing using the [Connect IQ Store upload guide](docs/connect-iq-store/README.md).
    The workflow never submits to Garmin or overwrites a GitHub release.

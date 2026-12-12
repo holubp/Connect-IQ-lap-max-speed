@@ -26,6 +26,13 @@ class PackageTests(unittest.TestCase):
         self.assertIn(f'appVersion = "{version}"', self.view.read_text())
         self.assertEqual(self.before, (self.manifest.read_bytes(), self.view.read_bytes()))
 
+    def test_manifest_retains_store_migrations(self):
+        """Garmin added these models to the live 1.4.2 listing after upload."""
+        migrated = {"d2mach1", "fenix7spro", "fenix7pro", "fenix7xpro",
+                    "fenix7pronowifi", "fenix7xpronowifi"}
+        targets = {p.get("id") for p in ciq.application(self.root).findall(".//{*}product")}
+        self.assertEqual(migrated - targets, set())
+
     def test_tag_changes_only_application_version_and_label(self):
         old = ET.parse(self.manifest).find("{*}application").get("version")
         for tag in ("v6.2.13", "v6.2.13-rc.2"):
