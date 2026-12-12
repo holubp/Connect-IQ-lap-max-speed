@@ -13,7 +13,20 @@ Current implementation is very minimalistic data field generating 5 numbers:
 - maximum speed over floating window (10s by default) in the previous lap (bottom right)
 - length of the floating window (bottom middle, configurable via data field settings)
 
-Note that for some screen layout, the last lap values and lenght of the floating window is not be shown.
+Narrow fields hide the previous lap or the averaging period when there is
+insufficient room. The start message shortens to “ready” on small fields.
+
+### How the averaging window works
+
+The period is 1–120 samples, normally one sample per second. Missing readings,
+negative speeds and speeds above 150 m/s (540 km/h) are ignored. This upper
+limit rejects extreme sensor spikes while allowing high-speed activities.
+Zero is a valid sample. During a pause or a gap in speed data it can take
+longer than the displayed period to collect a full window.
+
+A lap clears the window and both current peaks. The session maximum survives
+until the activity ends. Simply stopping and restarting the timer retains
+the lap. A missing or invalid saved period falls back to 10 samples.
 
 This data field makes for the lack of per-lap maximum speed available among available speed data fields on the Garmin Fenix series. 10s floating averaging window has been added to make for more stable measurements. Since version 1.3, these are stored into the FIT recordings, too.
 
@@ -59,8 +72,19 @@ node --test tests/*.test.cjs
 The Python tests check versioning, app identity, package contents, debug maps
 and rejection of bad signing inputs. The Node.js tests adapt parts of the
 actual Monkey C source to JavaScript and supply synthetic activity and FIT
-inputs. Use the Garmin simulator for native execution and a watch to check
-real memory use, display fit and recorded FIT data.
+inputs. The window uses a double-precision running sum and refreshes it
+from the buffer every 1,024 accepted samples. A one-sample window uses the
+speed directly. The host tests compare every result of a 72-hour replay
+against a fresh sum at six window sizes, then check a day of laps and gaps.
+They also count buffer reads and redundant display and FIT operations.
+
+The native 120-sample precision test logs elapsed milliseconds and a memory
+snapshot for the test program. To check the normal build, use the simulator
+profiler and peak memory view with a full 120-sample window. Exercise the
+first draw, layout changes, lap, pause, restart and activity reset, especially
+on the fēnix 3 and 3 HR. Inspect the FIT chart and session maximum on a real
+recording. To measure battery impact, compare repeated equal-duration watch
+activities with the same GPS, recording, display and sensor settings.
 
 The [Connect IQ workflow](https://github.com/holubp/Connect-IQ-lap-max-speed/actions/workflows/connect-iq.yml)
 runs on pushes, pull requests and manual dispatch. Verification uses a

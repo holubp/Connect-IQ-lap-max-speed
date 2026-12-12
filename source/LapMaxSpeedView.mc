@@ -1,7 +1,6 @@
 import Toybox.Activity;
 import Toybox.Graphics;
 import Toybox.Lang;
-import Toybox.Time;
 import Toybox.WatchUi;
 import Toybox.FitContributor;
 import Toybox.System;
@@ -10,60 +9,78 @@ class LapMaxSpeedView extends WatchUi.DataField {
 
     hidden var appVersion = "1.4.2";
     hidden var label;
-    hidden var _M_paused;
-    hidden var _M_stopped; 
+    hidden var _M_paused = false;
+    hidden var _M_stopped = true;
     hidden var _lap_max_speed;
     hidden var _lastlap_max_speed;
-    hidden var _current_lap = 0;
-    hidden var MAX_SPEED_CHECK as Number = 2000;
-    //hidden var TEST_LAYOUT = false;
-    //hidden var YSHIM_MAX as Number = 13;
-    //hidden var YSHIM_MAXAVG as Number = 10;
+    // Allow high-speed activities but reject extreme sensor spikes (m/s).
+    hidden const MAX_SPEED_CHECK = 150.0;
     hidden var speedMultiplier = 3.6;
 
     class AveragingBoundedArray {
         hidden var _size as Number;
         hidden var _array as Array<Float>;
-        hidden var _current_index as Number;
-        hidden var _initialized_size as Number;
-        
-        function initialize(size as Lang.Number) {
+        hidden var _current_index = 0;
+        hidden var _initialized_size = 0;
+        hidden var _sum as Double = 0.0d;
+        hidden var _untilRefresh = 1024;
+
+        function initialize(size as Number) {
             _size = size;
             _array = new[size];
-            _current_index = 0;
-            _initialized_size = 0;
-        }
-        
-        function clear() {
-            // getAverage reads the buffer only after every slot is overwritten.
-            _initialized_size = 0;
-            _current_index = 0;
         }
 
-        function store(e) {
-            _array[_current_index] = e;
-            if (_initialized_size < _size) {
-                _initialized_size = _current_index + 1;
+        function clear() as Void {
+            // No old slot is read until all slots have been overwritten.
+            _current_index = 0;
+            _initialized_size = 0;
+            _sum = 0.0d;
+            _untilRefresh = 1024;
+        }
+
+        // True when a full mean needs evaluating. An identical replacement
+        // still advances the ring, but requires no arithmetic on the sum.
+        function store(speed as Float) as Boolean {
+            var slot = _current_index;
+            _current_index++;
+            if (_current_index == _size) {
+                _current_index = 0;
             }
-            _current_index = (_current_index >= (_size - 1)) ? 0 : _current_index + 1;
+            _untilRefresh--;
+            if (_initialized_size == _size) {
+                var old = _array[slot];
+                if (old == speed && _untilRefresh != 0) {
+                    return false;
+                }
+                _sum -= old;
+            } else {
+                _initialized_size++;
+            }
+            _array[slot] = speed;
+            _sum += speed;
+
+            // Bound drift even on multi-day laps. All supported windows are
+            // full by the first correction. Keep only the accumulator wide.
+            if (_untilRefresh == 0) {
+                var total = 0.0d;
+                for (var i = 0; i < _size; i++) {
+                    total += _array[i];
+                }
+                _sum = total;
+                _untilRefresh = 1024;
+            }
+            return _initialized_size == _size;
         }
 
         function getSize() as Number {
             return _size;
         }
 
-        // returns average once the array is fully initialized, otherwise returns null
         function getAverage() as Float or Null {
-            if (_initialized_size == _size) {
-                var sum = 0;
-                for(var i = 0; i < _size; i++) {
-                    sum += _array[i];
-                }
-                return sum/_initialized_size;
-            }
-            else {
+            if (_initialized_size != _size) {
                 return null;
             }
+            return (_sum / _size).toFloat();
         }
     }
 
@@ -71,13 +88,11 @@ class LapMaxSpeedView extends WatchUi.DataField {
     hidden var _lap_maxfloatavg_speed;
     hidden var _lastlap_maxfloatavg_speed;
 
-    hidden var layoutInitialized as Boolean = false;
-    hidden var dynMainXShim;
-    hidden var dynMainYShim = 13;
-    hidden var dynSubXShim;
-    hidden var dynSubYShim = 10;
-    hidden var showLastLap = true;
-    hidden var showAvgWindow = true;
+    hidden var _refresh = true;
+    hidden var _peakChanged = false;
+    hidden var _averageChanged = false;
+    hidden var _lastRecord;
+    hidden var _windowText;
 
     function getPropertyValue(name as String) {
         try {
@@ -96,73 +111,79 @@ class LapMaxSpeedView extends WatchUi.DataField {
     hidden var speedFloatAvgField = null;
     hidden var maxSpeedFloatAvgField = null;
 
-    // Set the label of the data field here.
     function initialize() {
         DataField.initialize();
         label = "Lap max speed v" + appVersion;
-        _M_paused = false;
-        _M_stopped = true; 
 
-        var lap_speed_array_size = getPropertyValue("avgPeriod");
-        if (lap_speed_array_size == null || lap_speed_array_size <= 0) {
-            lap_speed_array_size = 10;
+        var period = getPropertyValue("avgPeriod");
+        if (!(period instanceof Lang.Number) || period < 1 || period > 120) {
+            period = 10;
         }
-        _lap_speed_array = new AveragingBoundedArray(lap_speed_array_size);
+        _lap_speed_array = new AveragingBoundedArray(period);
+        _windowText = period.format("%3d") + "s";
 
         if (System.getDeviceSettings().paceUnits == System.UNIT_STATUTE) {
             speedMultiplier = 2.23694;
         }
 
-        _max_speed_floatavg = 0.0;
-        // Create the custom FIT data field we want to record.
+        // FIT values always use km/h, independent of the display units.
         speedFloatAvgField = createField(
-            "speed_floatavg_" + lap_speed_array_size + "s",
-            0,
-            FitContributor.DATA_TYPE_FLOAT,
-            // I don't know yet how to make Connect use unit system flexibly based on user's preference - only fixed units possible AFAIK
-            // {:mesgType=>FitContributor.MESG_TYPE_RECORD, :units=> (speedMultiplier == 3.6) ? "km/h" : "mph"}
+            "speed_floatavg_" + period + "s", 0, FitContributor.DATA_TYPE_FLOAT,
             {:mesgType=>FitContributor.MESG_TYPE_RECORD, :units=> "km/h"}
         );
-        speedFloatAvgField.setData(0.0);
         maxSpeedFloatAvgField = createField(
-            "max_speed_floatavg_" + lap_speed_array_size + "s",
-            1,
-            FitContributor.DATA_TYPE_FLOAT,
-            // I don't know yet how to make Connect use unit system flexibly based on user's preference - only fixed units possible AFAIK
-            // {:mesgType=>FitContributor.MESG_TYPE_RECORD, :units=> (speedMultiplier == 3.6) ? "km/h" : "mph"}
+            "max_speed_floatavg_" + period + "s", 1, FitContributor.DATA_TYPE_FLOAT,
             {:mesgType=>FitContributor.MESG_TYPE_SESSION, :units=> "km/h"}
         );
-        maxSpeedFloatAvgField.setData(0.0);
+        onTimerReset();
     }
 
-    function onTimerPause() {
-        //System.println("Pause");
+    function onTimerPause() as Void {
+        // This may be the first event when loaded during auto-pause.
         _M_paused = true;
+        _refresh = true;
     }
 
-    function onTimerResume() {
-        //System.println("Resume");
+    function onTimerResume() as Void {
+        if (_M_paused) {
+            onTimerStart();
+        }
+    }
+
+    function onTimerStart() as Void {
         _M_paused = false;
-    }
-
-    function onTimerStart() {
-        //System.println("Start");
         _M_stopped = false;
+        _refresh = true;
     }
 
-    function onTimerStop() {
-        //System.println("Stop");
+    function onTimerStop() as Void {
+        _M_paused = false;
         _M_stopped = true;
+        _refresh = true;
     }
 
-    function onTimerLap() {
-        //System.println("Lap");
-        _current_lap++;
-        _lastlap_max_speed = _lap_max_speed;
-        _lastlap_maxfloatavg_speed = _lap_maxfloatavg_speed;
+    function clearLap() as Void {
         _lap_max_speed = null;
         _lap_maxfloatavg_speed = null;
+        _lastRecord = null;
         _lap_speed_array.clear();
+        _refresh = true;
+    }
+
+    function onTimerLap() as Void {
+        _lastlap_max_speed = _lap_max_speed;
+        _lastlap_maxfloatavg_speed = _lap_maxfloatavg_speed;
+        clearLap();
+    }
+
+    function onTimerReset() as Void {
+        onTimerStop();
+        clearLap();
+        _lastlap_max_speed = null;
+        _lastlap_maxfloatavg_speed = null;
+        _max_speed_floatavg = 0.0;
+        speedFloatAvgField.setData(0.0);
+        maxSpeedFloatAvgField.setData(0.0);
     }
 
     function speedToKmh(s as Lang.Float or Null) {
@@ -172,209 +193,176 @@ class LapMaxSpeedView extends WatchUi.DataField {
         return (s * speedMultiplier).format("%0.1f");
     }
 
-    function getMaximum(a as Number, b as Number) as Number {
-        return (a > b) ? a : b;
-    }
+    hidden var _background;
+    hidden var _labelView;
+    hidden var _status;
+    hidden var _peak;
+    hidden var _average;
+    hidden var _previousPeak;
+    hidden var _previousAverage;
+    hidden var _window;
+    hidden var _averageX;
+    hidden var _readyLabel;
+    hidden var _readyText;
+    hidden var _backgroundColor;
+    hidden var _layoutPending = true;
+    hidden var showLastLap;
+    hidden var showAvgWindow;
 
-    function shimValues(cur_max as Number, cur_maxavg as Number, last_max as Number, last_maxavg as Number, value_avgwindow as Number) {
-        var valueView;
-        //valueView = View.findDrawableById("value");
-        //valueView.locY = valueView.locY - dynMainYShim;
-        valueView = View.findDrawableById("value_cur_max");
-        valueView.locX = valueView.locX + cur_max;
-        valueView.locY = valueView.locY - dynMainYShim;
-        valueView = View.findDrawableById("value_cur_maxavg");
-        valueView.locX = valueView.locX + cur_maxavg;
-        valueView.locY = valueView.locY + dynSubYShim;
-        valueView = View.findDrawableById("value_last_max");
-        valueView.locX = valueView.locX + last_max;
-        valueView.locY = valueView.locY - dynMainYShim;
-        valueView = View.findDrawableById("value_last_maxavg");
-        valueView.locX = valueView.locX + last_maxavg;
-        valueView.locY = valueView.locY + dynSubYShim;
-        valueView = View.findDrawableById("value_avgwindow");
-        valueView.locX = valueView.locX + value_avgwindow;
-        valueView.locY = valueView.locY + dynSubYShim;
-    }
-
-    function initLayout(dc as Dc) as Void {
-        var optimumMainTextDimensions = dc.getTextDimensions("887.8  888.8", Graphics.FONT_TINY);
-        var mainTextComponentDimensions = dc.getTextDimensions("887.8", Graphics.FONT_TINY);
-        var optimumSubTextDimensions = dc.getTextDimensions("887.8 888s 888.8", Graphics.FONT_XTINY);
-        var subTextComponentDimensions = dc.getTextDimensions("887.8", Graphics.FONT_XTINY);
-        dynMainXShim = ( (optimumMainTextDimensions[0] / 2) - (mainTextComponentDimensions[0] / 2)).toNumber();
-        dynSubXShim = ( (optimumSubTextDimensions[0] / 2) - (subTextComponentDimensions[0] / 2)).toNumber();
-        dynMainYShim = ( (mainTextComponentDimensions[1] / 2 )).toNumber();
-        dynSubYShim = ( (subTextComponentDimensions[1] / 2)).toNumber();
-
-        if (optimumSubTextDimensions[0] > dc.getWidth()) {
-            optimumSubTextDimensions = dc.getTextDimensions("887.8  888.8", Graphics.FONT_XTINY);
-            showAvgWindow = false;
-            dynSubXShim = ( (optimumSubTextDimensions[0] / 2) - (subTextComponentDimensions[0] / 2)).toNumber();
-        }
-        dynMainXShim = getMaximum(dynMainXShim, dynSubXShim);
-        dynSubXShim = dynMainXShim;
-        if (optimumMainTextDimensions[0] > dc.getWidth()) {
-            optimumMainTextDimensions = dc.getTextDimensions("888.8", Graphics.FONT_TINY);
-            optimumSubTextDimensions = dc.getTextDimensions("888.8 888s", Graphics.FONT_XTINY);
-            showLastLap = false;
-            dynMainXShim = 0;
-            dynSubXShim = ((optimumSubTextDimensions[0] - subTextComponentDimensions[0])/2).toNumber();
-        }
-        layoutInitialized = true;
-    }
-
-    // Set your layout here. Anytime the size of obscurity of
-    // the draw context is changed this will be called.
+    // Layout objects belong to this particular field size. Always discard the
+    // old references and recalculate both rows on a resize or obscurity change.
     function onLayout(dc as Dc) as Void {
-        var obscurityFlags = DataField.getObscurityFlags();
-
-        if (! layoutInitialized) {
-            initLayout(dc);
-        }
-
-        showLastLap = true;
-        showAvgWindow = true;
         View.setLayout(Rez.Layouts.MainLayout(dc));
-
-        var labelView = View.findDrawableById("label");
-        labelView.locY = labelView.locY - 22;
-
-
-        // Top left quadrant so we'll use the top left layout
-        if (obscurityFlags == (OBSCURE_TOP | OBSCURE_LEFT) || (obscurityFlags == OBSCURE_LEFT) ) {
-            showLastLap = false;
-            showAvgWindow = true;
-            shimValues (0, 0, 0, 0, -dynSubXShim);
-        }
-        // Top right quadrant so we'll use the top right layout
-        else if (obscurityFlags == (OBSCURE_TOP | OBSCURE_RIGHT) || (obscurityFlags == OBSCURE_RIGHT)) {
-            showLastLap = false;
-            showAvgWindow = true;
-            shimValues (0, 0, 0, 0, dynSubXShim);
-        }
-        // Bottom left quadrant so we'll use the bottom left layout
-        // Bottom right quadrant so we'll use the bottom right layout
-        else if (obscurityFlags == (OBSCURE_BOTTOM | OBSCURE_LEFT) || obscurityFlags == (OBSCURE_BOTTOM | OBSCURE_RIGHT)) {
-            showLastLap = false;
-            showAvgWindow = false;
-            shimValues (0, 0, 0, 0, 0);
-        }
-        else {
-            if (!showLastLap) {
-                shimValues (0, 0, 0, 0, dynSubXShim);
-            }
-            else {
-                shimValues (-dynMainXShim, -dynSubXShim, dynMainXShim, dynSubXShim, 0);
-            }
-        }
-
-        //(View.findDrawableById("label") as Text).setText(label);
+        _background = View.findDrawableById("Background") as Background;
+        _labelView = View.findDrawableById("label") as Text;
+        _status = View.findDrawableById("value") as Text;
+        _peak = View.findDrawableById("value_cur_max") as Text;
+        _average = View.findDrawableById("value_cur_maxavg") as Text;
+        _previousPeak = View.findDrawableById("value_last_max") as Text;
+        _previousAverage = View.findDrawableById("value_last_maxavg") as Text;
+        _window = View.findDrawableById("value_avgwindow") as Text;
+        _backgroundColor = null;
+        _layoutPending = true;
+        _refresh = true;
     }
 
-    function setValueColors(c as Array<Graphics.ColorValue>) {
-        (View.findDrawableById("value") as Text).setColor(c[0]);
-        (View.findDrawableById("value_cur_max") as Text).setColor(c[1]);
-        (View.findDrawableById("value_cur_maxavg") as Text).setColor(c[2]);
-        (View.findDrawableById("value_last_max") as Text).setColor(c[3]);
-        (View.findDrawableById("value_last_maxavg") as Text).setColor(c[4]);
-        (View.findDrawableById("value_avgwindow") as Text).setColor(c[5]);
-    }
+    // Garmin makes obscurity flags available only during onUpdate.
+    function positionLabels(dc as Dc) as Void {
+        var width = dc.getWidth();
+        var main = dc.getTextDimensions("888.8", Graphics.FONT_TINY);
+        var sub = dc.getTextDimensions("888.8", Graphics.FONT_XTINY);
+        var windowWidth = dc.getTextWidthInPixels("888s", Graphics.FONT_XTINY);
+        var gap = dc.getTextWidthInPixels("  ", Graphics.FONT_XTINY);
+        _readyLabel = dc.getTextWidthInPixels(label, Graphics.FONT_XTINY) <= width ? label : "";
+        _readyText = dc.getTextWidthInPixels("ready to start", Graphics.FONT_TINY) <= width
+            ? "ready to start" : "ready";
+        var column = main[0] > sub[0] ? main[0] : sub[0];
+        var flags = DataField.getObscurityFlags();
+        var edges = flags & (OBSCURE_LEFT | OBSCURE_RIGHT);
+        // Full-width round fields can have both side bits set.
+        var side = edges == OBSCURE_LEFT || edges == OBSCURE_RIGHT;
+        showLastLap = !side && width >= 2 * column + gap;
+        _labelView.locY -= 22;
+        _peak.locY -= main[1] / 2;
+        _previousPeak.locY -= main[1] / 2;
+        _average.locY += sub[1] / 2;
+        _previousAverage.locY += sub[1] / 2;
+        _window.locY += sub[1] / 2;
 
-    function setValueTexts(t as Array<String>) {
-        (View.findDrawableById("label") as Text).setText(t[0]);
-        (View.findDrawableById("value") as Text).setText(t[1]);
-        (View.findDrawableById("value_cur_max") as Text).setText(t[2]);
-        (View.findDrawableById("value_cur_maxavg") as Text).setText(t[3]);
-        (View.findDrawableById("value_last_max") as Text).setText(t[4]);
-        (View.findDrawableById("value_last_maxavg") as Text).setText(t[5]);
-        (View.findDrawableById("value_avgwindow") as Text).setText(t[6]);
-    }
-
-    // once a second when the data field is visible.
-    function onUpdate(dc as Dc) as Void {
-        // Set the background color
-        (View.findDrawableById("Background") as Background).setColor(getBackgroundColor());
-
-        if (getBackgroundColor() == Graphics.COLOR_BLACK) {
-            setValueColors([Graphics.COLOR_WHITE, Graphics.COLOR_WHITE, Graphics.COLOR_WHITE, Graphics.COLOR_LT_GRAY, Graphics.COLOR_LT_GRAY, Graphics.COLOR_DK_GRAY]);
+        if (showLastLap) {
+            showAvgWindow = width >= 2 * column + gap + windowWidth;
+            var offset = (column + gap + (showAvgWindow ? windowWidth : 0)) / 2;
+            _peak.locX -= offset;
+            _average.locX -= offset;
+            _previousPeak.locX += offset;
+            _previousAverage.locX += offset;
         } else {
-            setValueColors([Graphics.COLOR_BLACK, Graphics.COLOR_BLACK, Graphics.COLOR_BLACK, Graphics.COLOR_DK_GRAY, Graphics.COLOR_DK_GRAY, Graphics.COLOR_LT_GRAY]);
-        }
-
-        if (_M_paused || _M_stopped) {
-            if (_lap_max_speed == null && _lastlap_max_speed == null) {
-                setValueTexts([label, "ready to start", "", "", "", "", ""]);
-            }
-            else if (_lap_max_speed == null && _lastlap_max_speed != null) {
-                setValueTexts(["", "", "",
-                            (showLastLap) ? "" : "stopped",
-                            (showLastLap) ? speedToKmh(_lastlap_max_speed) : "",
-                            (showLastLap) ? speedToKmh(_lastlap_maxfloatavg_speed) : "",
-                            (showLastLap) ? "stopped" : "" ]);
-            }
-            else {
-                setValueTexts(["", "", speedToKmh(_lap_max_speed),
-                            (showLastLap) ? speedToKmh(_lap_maxfloatavg_speed) : "stopped",
-                            (showLastLap) ? speedToKmh(_lastlap_max_speed) : "",
-                            (showLastLap) ? "stopped" : "",
-                            ""]);
+            showAvgWindow = !(side && (flags & OBSCURE_BOTTOM) != 0)
+                && width >= sub[0] + gap + windowWidth;
+            if (showAvgWindow) {
+                var direction = (flags & OBSCURE_LEFT) != 0 ? -1 : 1;
+                _average.locX -= direction * ((windowWidth + gap) / 2);
+                _window.locX += direction * ((sub[0] + gap) / 2);
             }
         }
-        else {
-                setValueTexts(["", "", speedToKmh(_lap_max_speed),
-                            speedToKmh(_lap_maxfloatavg_speed),
-                            (showLastLap) ? speedToKmh(_lastlap_max_speed) : "",
-                            (showLastLap) ? speedToKmh(_lastlap_maxfloatavg_speed) : "",
-                            (showAvgWindow) ? _lap_speed_array.getSize().format("%3d")+"s" : ""]);
-        }
+        _averageX = _average.locX;
+    }
 
-        /*
-        if (TEST_LAYOUT) {
-            value.setText("");
-            value_cur_max.setText("999.9");
-            value_cur_maxavg.setText("999.8");
-            value_last_max.setText((showLastLap) ? "998.8" : "");
-            value_last_maxavg.setText((showLastLap) ? "988.8" : "");
-            value_avgwindow.setText((showAvgWindow) ? "120s" : "");
-        }
-        */
+    function updateColors(color) as Void {
+        _backgroundColor = color;
+        _background.setColor(color);
+        var dark = color == Graphics.COLOR_BLACK;
+        var primary = dark ? Graphics.COLOR_WHITE : Graphics.COLOR_BLACK;
+        var secondary = dark ? Graphics.COLOR_LT_GRAY : Graphics.COLOR_DK_GRAY;
+        _status.setColor(primary);
+        _peak.setColor(primary);
+        _average.setColor(primary);
+        _previousPeak.setColor(secondary);
+        _previousAverage.setColor(secondary);
+        _window.setColor(dark ? Graphics.COLOR_DK_GRAY : Graphics.COLOR_LT_GRAY);
+    }
 
-        // Call parent's onUpdate(dc) to redraw the layout
+    // Only transitions and new layouts require replacing every label.
+    function refreshLabels() as Void {
+        var stopped = _M_paused || _M_stopped;
+        var ready = stopped && _lap_max_speed == null && _lastlap_max_speed == null;
+        var justLapped = stopped && _lap_max_speed == null;
+        _labelView.setText(ready ? _readyLabel : "");
+        _status.setText(ready ? _readyText : "");
+        _peak.setText(justLapped ? "" : speedToKmh(_lap_max_speed));
+        var statusHere = stopped && (!showLastLap || justLapped);
+        _average.locX = stopped && !showLastLap ? _peak.locX : _averageX;
+        _average.setText(ready ? "" : (statusHere ? "stopped" : speedToKmh(_lap_maxfloatavg_speed)));
+        _previousPeak.setText(showLastLap && !ready ? speedToKmh(_lastlap_max_speed) : "");
+        _previousAverage.setText(!showLastLap || ready ? "" :
+            (stopped && !justLapped ? "stopped" : speedToKmh(_lastlap_maxfloatavg_speed)));
+        _window.setText(!stopped && showAvgWindow ? _windowText : "");
+    }
+
+    function onUpdate(dc as Dc) as Void {
+        if (_background == null) {
+            onLayout(dc);
+        }
+        if (_layoutPending) {
+            positionLabels(dc);
+            _layoutPending = false;
+        }
+        var color = getBackgroundColor();
+        if (color != _backgroundColor) {
+            updateColors(color);
+        }
+        if (_refresh) {
+            refreshLabels();
+            _refresh = false;
+        } else {
+            if (_peakChanged) {
+                _peak.setText(speedToKmh(_lap_max_speed));
+            }
+            if (_averageChanged) {
+                _average.setText(speedToKmh(_lap_maxfloatavg_speed));
+            }
+        }
+        _peakChanged = false;
+        _averageChanged = false;
+        // The system can invalidate the drawing surface even with unchanged data.
         View.onUpdate(dc);
     }
 
-    // The given info object contains all the current workout
-    // information. Calculate a value and return it in this method.
-    // Note that compute() and onUpdate() are asynchronous, and there is no
-    // guarantee that compute() will be called before onUpdate().
+    // Sampling is independent of visibility. Invalid readings neither advance
+    // the accepted-sample window nor submit the previous value again.
     function compute(info as Activity.Info) as Void {
-        if (!_M_paused && !_M_stopped) {
-            var s = info.currentSpeed;
-            //System.println(speedToKmh(s));
+        if (_M_paused || _M_stopped) {
+            return;
+        }
+        var speed = info.currentSpeed;
+        if (speed == null || !(speed >= 0.0 && speed <= MAX_SPEED_CHECK)) {
+            return;
+        }
+        if (_lap_max_speed == null || speed > _lap_max_speed) {
+            _lap_max_speed = speed;
+            _peakChanged = true;
+        }
 
-            if (s != null && s < MAX_SPEED_CHECK.toFloat()) {
-                // this is basic sanity check - the sometimes this can generate non-sense values like 4763019.5
-                if (_lap_max_speed == null || _lap_max_speed < s) {
-                    _lap_max_speed = s;
-                }
-                _lap_speed_array.store(s);
+        var average = speed;
+        if (_lap_speed_array.getSize() > 1) {
+            if (!_lap_speed_array.store(speed)) {
+                return;
             }
-
-            var lastRunningAvg = _lap_speed_array.getAverage();
-            if (lastRunningAvg != null) {
-                // I don't know yet how to make Connect use unit system flexibly based on user's preference - only fixed units possible AFAIK
-                //maxSpeedFloatAvgField.setData(lastRunningAvg * speedMultiplier);
-                speedFloatAvgField.setData(lastRunningAvg * 3.6);
-                if (_max_speed_floatavg < lastRunningAvg) {
-                    _max_speed_floatavg = lastRunningAvg;
-                    maxSpeedFloatAvgField.setData(_max_speed_floatavg * 3.6);
-                }
-                if (_lap_maxfloatavg_speed == null || lastRunningAvg > _lap_maxfloatavg_speed) {
-                    _lap_maxfloatavg_speed = lastRunningAvg;
-                }
-            }
+            average = _lap_speed_array.getAverage();
+        }
+        if (average == null || average == _lastRecord) {
+            return;
+        }
+        _lastRecord = average;
+        var kmh = average * 3.6;
+        speedFloatAvgField.setData(kmh);
+        if (average > _max_speed_floatavg) {
+            _max_speed_floatavg = average;
+            maxSpeedFloatAvgField.setData(kmh);
+        }
+        if (_lap_maxfloatavg_speed == null || average > _lap_maxfloatavg_speed) {
+            _lap_maxfloatavg_speed = average;
+            _averageChanged = true;
         }
     }
-
 }

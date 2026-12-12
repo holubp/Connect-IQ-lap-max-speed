@@ -24,7 +24,7 @@ for device in fenix6s fenix6 fenix6xpro fenix7xpro; do
   timeout --kill-after=5s 90s monkeydo "bin/$device.prg" "$device" -t > "$log" 2>&1 || status=$?
   cat "$log"
   if (( status >= 124 )) || grep -q '^FAILED ' "$log" ||
-     ! grep -Eq '^PASSED \(passed=([2-9]|[1-9][0-9]+), failed=0, errors=0\)[[:space:]]*$' "$log"; then
+     ! grep -Eq '^PASSED \(passed=([4-9]|[1-9][0-9]+), failed=0, errors=0\)[[:space:]]*$' "$log"; then
     echo "Missing or unsuccessful simulator results for $device (exit $status)" >&2
     failed=1
   fi
