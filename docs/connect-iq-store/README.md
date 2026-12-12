@@ -15,11 +15,12 @@ This is a manual store update. The GitHub workflow publishes the signed download
 | Description | Copy the plain text in [description.txt](description.txt) |
 | What’s New | Copy [whats-new.txt](whats-new.txt) |
 | Hero image | [LapMaxSpeed-hero-1440x720.png](LapMaxSpeed-hero-1440x720.png) |
+| Optional gallery image | [Phone settings, default 10 seconds](LapMaxSpeed-settings.png) |
 | Website | https://github.com/holubp/Connect-IQ-lap-max-speed |
 | Permission | Keep `FitContributor` for the two metric fields in the activity file |
 
-1. Use the files from the same Git tag as the package. Download the signed
-   `.iq` and `.iq.sha256` together. In their directory, run the following check
+1. Download the signed `.iq` and `.iq.sha256` together from the same
+   release. In their directory, run the following check
    and continue only if it reports `OK`.
 
    ```sh
@@ -51,7 +52,9 @@ This is a manual store update. The GitHub workflow publishes the signed download
    above. Save the PNG in the **Hero Image** slot. It follows
    [Garmin’s 1440 × 720 specification](https://developer.garmin.com/brand-guidelines/connect-iq/).
    The annotated example uses an 8-second window. New installations default to 10.
-   Keep the existing watch screenshots in the screenshot gallery. The older
+   Keep the existing watch screenshots first in the gallery. If the dashboard
+   has room, add the cropped phone settings screenshot after them. It shows
+   where to enter the period and save it. The older
    [watch examples](../../connect-iq-export/) are references. The portrait
    `hero.jpg` there depicts a previous layout.
 4. Review the dashboard preview and the final publish action. Save the

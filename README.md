@@ -30,6 +30,8 @@ The default is **10 seconds**. To match the example, enter **8** under
 - In the [Connect IQ Store app](https://support.garmin.com/en-US/?faq=TMj0wxIdjh382mBFh5rG46),
   go to **Device → My Data Fields → LapMaxSpeed → Settings**.
 
+<img src="docs/connect-iq-store/LapMaxSpeed-settings.png" width="540" alt="Phone settings showing Maxspeed averaging period in seconds set to 10 and the Save button at the top right.">
+
 ### How the averaging window works
 
 The period is 1–120 samples, normally one sample per second. Missing readings,
