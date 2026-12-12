@@ -181,9 +181,17 @@ Garmin account password is required.
    simulator screenshot before approving `garmin-release`. Withhold approval
    if the screenshot is missing, blank or shows an error. Only the signing
    step receives the developer key. Missing or invalid keys fail signing.
-   Manual runs only verify the project.
+   Manual runs only verify the project. Before publication the workflow
+   checks the package checksum and resolves the full `refs/tags/…` reference
+   to the verified commit. This works for annotated and lightweight tags.
 3. Download the signed `.iq` and its matching `.iq.sha256` from GitHub Releases.
    In a directory with that pair run `sha256sum -c LapMaxSpeed-*.iq.sha256`.
    After testing, upload the unchanged package manually to the existing
    listing using the [Connect IQ Store upload guide](docs/connect-iq-store/README.md).
    The workflow never submits to Garmin or overwrites a GitHub release.
+
+If publication fails after signing, keep the tag in place. Check the approval,
+commit and signing result on that exact run. Its `signed-iq` artifact contains
+the signed package and checksum for seven days. Before recovering a release,
+verify both files, confirm the tag still points to the run's commit and check
+that a release does not already exist. Reuse the approved files unchanged.

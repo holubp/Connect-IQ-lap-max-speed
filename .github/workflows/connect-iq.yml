@@ -107,7 +107,9 @@ jobs:
         run: |
           file="LapMaxSpeed-${RELEASE_TAG#v}.iq"
           sha256sum -c "$file.sha256"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags%2F$RELEASE_TAG" --jq .sha)" = "$GITHUB_SHA"
+          # A fully qualified ref resolves both annotated and lightweight tags.
+          tag_commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs%2Ftags%2F$RELEASE_TAG" --jq .sha)
+          test "$tag_commit" = "$GITHUB_SHA"
           args=(--generate-notes)
           if [[ "$RELEASE_TAG" == *-rc.* ]]; then
             (cd sideload && sha256sum -c SHA256SUMS)
